@@ -3,12 +3,12 @@
 """
 
 import httpx
-import os
 from typing import List, Optional
 from pydantic import BaseModel
 
+from app.core.config import settings
+
 TODOIST_API_URL = "https://api.todoist.com/rest/v2"
-TODOIST_TOKEN = os.getenv("TODOIST_API_TOKEN", "")
 
 
 class TodoistTask(BaseModel):
@@ -21,13 +21,13 @@ class TodoistTask(BaseModel):
 
 async def get_todoist_tasks() -> List[dict]:
     """Получить список активных задач из Todoist."""
-    if not TODOIST_TOKEN:
+    if not settings.todoist_api_token:
         return [{"error": "TODOIST_API_TOKEN не настроен"}]
 
     async with httpx.AsyncClient() as client:
         response = await client.get(
             f"{TODOIST_API_URL}/tasks",
-            headers={"Authorization": f"Bearer {TODOIST_TOKEN}"},
+            headers={"Authorization": f"Bearer {settings.todoist_api_token}"},
         )
         response.raise_for_status()
         tasks = response.json()
@@ -49,7 +49,7 @@ async def create_todoist_task(
     Создать новую задачу в Todoist.
     priority: 1 (нет), 2 (низкий), 3 (средний), 4 (высокий)
     """
-    if not TODOIST_TOKEN:
+    if not settings.todoist_api_token:
         return {"error": "TODOIST_API_TOKEN не настроен"}
 
     payload = {
@@ -63,7 +63,7 @@ async def create_todoist_task(
     async with httpx.AsyncClient() as client:
         response = await client.post(
             f"{TODOIST_API_URL}/tasks",
-            headers={"Authorization": f"Bearer {TODOIST_TOKEN}"},
+            headers={"Authorization": f"Bearer {settings.todoist_api_token}"},
             json=payload,
         )
         response.raise_for_status()
