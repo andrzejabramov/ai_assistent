@@ -2,15 +2,17 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.core.database import engine
-from app.models.chat import Base
-from app.api import chats
+from app.models.chat import Base as ChatBase
+from app.models.message import Base as MessageBase
+from app.api import chats, messages
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Создаем таблицы в БД при старте приложения (для учебного проекта это ок)
+    # Создаем все таблицы в БД при старте
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(ChatBase.metadata.create_all)
+        await conn.run_sync(MessageBase.metadata.create_all)
     yield
 
 
@@ -25,6 +27,7 @@ app.add_middleware(
 )
 
 app.include_router(chats.router)
+app.include_router(messages.router)
 
 
 @app.get("/health")
