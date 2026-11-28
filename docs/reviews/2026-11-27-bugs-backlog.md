@@ -18,3 +18,7 @@
 - [ ] `Docker-compose.yml` — регистр имени файла (стандарт `docker-compose.yml`)
 - [ ] Пустые папки: `agents/`, `services/`, `tests/`, `pages/`, `hooks/`, `styles/`, `types/`, `public/`, `components/*`
 - [ ] Артефакты в репозитории: `__pycache__`, `.DS_Store`, `backend/data/database.db` — проверить `.gitignore`
+- [x] `main.py:29-30` — `chats.router` подключён дважды
+- [x] `Docker-compose.yml` → `docker-compose.yml` (переименован)
+- [x] Отсутствуют `__init__.py` в `app/`, `api/`, `models/`, `services/`, `agents/`
+- [x] `tools/todoist.py` — токен через `os.getenv` при импорте, а не через settings

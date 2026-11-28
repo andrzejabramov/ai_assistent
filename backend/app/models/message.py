@@ -1,8 +1,7 @@
 from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Text
-from sqlalchemy.orm import declarative_base, relationship
 from datetime import datetime, timezone
-
-Base = declarative_base()
+from sqlalchemy.orm import relationship
+from app.core.database import Base
 
 
 class Message(Base):

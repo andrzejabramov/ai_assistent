@@ -1,8 +1,6 @@
 from sqlalchemy import Column, Integer, String, DateTime
-from sqlalchemy.orm import declarative_base
 from datetime import datetime, timezone
-
-Base = declarative_base()
+from app.core.database import Base
 
 
 class Chat(Base):

@@ -8,6 +8,11 @@ services:
     environment:
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       - QWEN_API_KEY=${QWEN_API_KEY}
+      # --- источник секретов ---
+      - SECRETS_SOURCE=${SECRETS_SOURCE:-proxy}
+      - PROXY_URL=${PROXY_URL:-http://secrets-proxy:8080}
+      - PROXY_KEY=${PROXY_KEY}
+      # --- env-режим (в dev пусто, в prod заполняется) ---
       - MCP_URL=${MCP_URL}
       - MCP_TOKEN=${MCP_TOKEN}
       - TODOIST_API_TOKEN=${TODOIST_API_TOKEN}
@@ -24,6 +29,7 @@ services:
       - ./backend/data:/app/data
     networks:
       - app_network
+      - ai_stack # ← добавлено
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
     restart: unless-stopped
 
@@ -64,3 +70,6 @@ networks:
   dsh_network:
     driver: bridge
     internal: true # Дополнительная изоляция: DSH не имеет доступа к интернету (опционально, можно убрать internal: true, если DSH нужен интернет для загрузки пакетов)
+  ai_stack:
+    external: true
+    name: ai_stack
