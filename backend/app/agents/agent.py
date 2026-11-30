@@ -8,6 +8,7 @@ Tracing отключён, чтобы SDK не слал телеметрию в O
 from __future__ import annotations
 
 import logging
+import json
 
 from agents import (
     Agent,
@@ -47,15 +48,14 @@ def _build_model() -> OpenAIChatCompletionsModel:
     secrets-proxy. В env-режиме используем прямой ключ Polza из .env.
     """
     if settings.secrets_source == "proxy":
-        base_url = f"{settings.proxy_url.rstrip('/')}/proxy/polza/api/v1"
         client = AsyncOpenAI(
-            base_url=base_url,
-            api_key="dummy",  # реальный ключ подставит secrets-proxy
+            base_url=settings.polza_base_url,
+            api_key="dummy",
             default_headers={"X-Proxy-Key": settings.proxy_key},
         )
     else:
         client = AsyncOpenAI(
-            base_url="https://polza.ai/api/v1",
+            base_url=settings.polza_base_url,
             api_key=settings.polza_api_key,
         )
     return OpenAIChatCompletionsModel(
@@ -87,6 +87,18 @@ INSTRUCTIONS = """Ты — AI-ассистент для управления з�
 5. После каждого изменения (создал/обновил/выполнил/удалил) —
    коротко отчитайся пользователю: что именно сделано.
 6. Не выдумывай задачи и ID — работай только с реальными данными из tools.
+
+ПРАВИЛА РАБОТЫ СО СРОКАМИ (важно!):
+7. В due_string передавай ТОЛЬКО natural language, ровно как назвал
+   пользователь, но на английском:
+   «пятница» → "Friday", «понедельник» → "Monday", «завтра» → "tomorrow",
+   «следующий понедельник» → "next Monday", «через неделю» → "in 1 week".
+8. НИКОГДА не вычисляй календарные даты сам и НЕ передавай ISO-формат
+   (2026-12-14). Это работа Todoist natural language парсера — он знает
+   правила лучше тебя. Твоя задача — передать фразу как есть.
+9. В отчёте пользователю НЕ называй конкретную календарную дату
+   («14 декабря»), если не получил её из ответа tool. Говори
+   «на понедельник», «на пятницу», «на завтра» — без дат.
 
 Примеры:
 - «Создай задачу: подготовить презентацию к пятнице, высокий приоритет»
@@ -145,6 +157,69 @@ async def _load_history(chat_id: int, db: AsyncSession) -> list[dict]:
 # ---------- основной вызов ----------
 
 
+def _safe_json(value):
+    """Распарсить JSON-строку, если возможно. Иначе вернуть как есть."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return value
+    try:
+        return json.loads(value)
+    except (json.JSONDecodeError, TypeError):
+        return value
+
+
+def _extract_tool_calls(new_items) -> list[dict]:
+    """Извлечь tool-calls из result.new_items в структурированном виде.
+
+    В openai-agents 0.2.x:
+    - ToolCallItem: raw_item.function.name / raw_item.function.arguments
+    - ToolCallOutputItem: output — прямой атрибут item (Any),
+      call_id — на raw_item (может называться tool_call_id).
+    """
+    out: list[dict] = []
+    for item in new_items:
+        kind = type(item).__name__
+        raw = getattr(item, "raw_item", None)
+
+        if kind == "ToolCallItem" and raw is not None:
+            fn = getattr(raw, "function", None)
+            name = getattr(raw, "name", None) or getattr(fn, "name", None)
+            args_raw = getattr(raw, "arguments", None) or getattr(fn, "arguments", None)
+            out.append(
+                {
+                    "type": "call",
+                    "call_id": getattr(raw, "call_id", None)
+                    or getattr(raw, "id", None),
+                    "name": name,
+                    "arguments": _safe_json(args_raw),
+                }
+            )
+        elif kind == "ToolCallOutputItem":
+            # call_id: ищем везде, где может быть
+            call_id = None
+            if raw is not None:
+                call_id = getattr(raw, "call_id", None) or getattr(
+                    raw, "tool_call_id", None
+                )
+            if call_id is None:
+                call_id = getattr(item, "call_id", None)
+
+            # output — ПРЯМО на item (не на raw)
+            output = getattr(item, "output", None)
+            if isinstance(output, str):
+                output = _safe_json(output)
+
+            out.append(
+                {
+                    "type": "result",
+                    "call_id": call_id,
+                    "output": output,
+                }
+            )
+    return out
+
+
 async def run_agent(
     chat_id: int,
     user_message: str,
@@ -152,47 +227,38 @@ async def run_agent(
 ) -> dict:
     """Обработать сообщение пользователя через агента.
 
-    Шаги:
-    1. Сохранить user-сообщение.
-    2. Загрузить историю чата (последние 20 реплик).
-    3. Вызвать Runner.run с историей + новым сообщением.
-    4. Сохранить финальный ответ агента.
-    5. Вернуть {reply, tool_calls}.
+    Транзакционная модель:
+    1. Загрузить историю БЕЗ нового сообщения.
+    2. Добавить новое сообщение в память.
+    3. Вызвать агента.
+    4. При успехе — сохранить user + assistant ОДНОЙ транзакцией.
+    5. При ошибке — НЕ сохранять ничего (пользователь повторит).
 
-    Args:
-        chat_id: ID чата.
-        user_message: текст от пользователя.
-        db: async-сессия SQLAlchemy.
-
-    Returns:
-        {'reply': str, 'tool_calls': list[dict]}
+    Это защищает от «фантомных» user-сообщений от упавших прогонов,
+    которые иначе накапливаются и сбивают агента.
     """
-    # 1) сохранить user
-    user_msg = Message(chat_id=chat_id, role="user", content=user_message)
-    db.add(user_msg)
-    await db.commit()
-
-    # 2) история (включая только что сохранённое user-сообщение)
+    # 1) история БЕЗ нового сообщения
     history = await _load_history(chat_id, db)
+    history.append({"role": "user", "content": user_message})
 
-    # 3) вызов агента
+    # 2) вызов агента
     try:
         result: RunResult = await Runner.run(get_agent(), input=history)
     except Exception as e:
-        logger.exception("Ошибка вызова агента")
+        logger.exception("Ошибка вызова агента (chat_id=%s)", chat_id)
+        # НЕ сохраняем ничего — пользователь может повторить запрос.
         return {"reply": f"Ошибка при вызове агента: {e}", "tool_calls": []}
 
     reply = result.final_output or ""
 
-    # 4) собрать tool calls для отладки/UI
-    tool_calls: list[dict] = []
-    for item in result.new_items:
-        kind = type(item).__name__
-        if kind in ("ToolCallItem", "ToolCallOutputItem"):
-            tool_calls.append({"kind": kind, "raw": str(item)})
+    # 3) tool calls для отладки/UI
+    # 3) tool calls — структурированно для UI
+    tool_calls = _extract_tool_calls(result.new_items)
 
-    # 5) сохранить ответ ассистента
+    # 4) сохраняем ТОЛЬКО при успехе — одной транзакцией
+    user_msg = Message(chat_id=chat_id, role="user", content=user_message)
     assistant_msg = Message(chat_id=chat_id, role="assistant", content=reply)
+    db.add(user_msg)
     db.add(assistant_msg)
     await db.commit()
 

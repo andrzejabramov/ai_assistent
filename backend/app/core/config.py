@@ -19,10 +19,13 @@ class Settings(BaseSettings):
     proxy_url: str = "http://secrets-proxy:8080"
     proxy_key: str = ""
 
-    # --- настройки env-режима (пустые при secrets_source="proxy") ---
+    # --- MCP (пока не используется, оставлено для будущего ДЗ №2) ---
     mcp_url: str = ""
     mcp_token: str = ""
+
+    # --- настройки env-режима (пустые при secrets_source="proxy") ---
     todoist_api_token: str = ""
+    polza_api_key: str = ""
 
     class Config:
         env_file = ".env"
@@ -37,6 +40,8 @@ class Settings(BaseSettings):
         elif self.secrets_source == "env":
             if not self.todoist_api_token:
                 raise ValueError("SECRETS_SOURCE=env требует TODOIST_API_TOKEN")
+            if not self.polza_api_key:
+                raise ValueError("SECRETS_SOURCE=env требует POLZA_API_KEY")
             if not self.mcp_token:
                 raise ValueError("SECRETS_SOURCE=env требует MCP_TOKEN")
             if not self.mcp_url:
@@ -52,6 +57,13 @@ class Settings(BaseSettings):
         if self.secrets_source == "env":
             return "https://api.todoist.com/api/v1"
         return f"{self.proxy_url.rstrip('/')}/proxy/todoist/api/v1"
+
+    @property
+    def polza_base_url(self) -> str:
+        """Базовый URL Polza (OpenAI-совместимый endpoint)."""
+        if self.secrets_source == "env":
+            return "https://polza.ai/api/v1"
+        return f"{self.proxy_url.rstrip('/')}/proxy/polza/api/v1"
 
     @property
     def mcp_endpoint(self) -> str:

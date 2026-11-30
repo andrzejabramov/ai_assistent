@@ -16,6 +16,7 @@ services:
       - MCP_URL=${MCP_URL}
       - MCP_TOKEN=${MCP_TOKEN}
       - TODOIST_API_TOKEN=${TODOIST_API_TOKEN}
+      - POLZA_API_KEY=${POLZA_API_KEY}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
@@ -45,23 +46,6 @@ services:
     networks:
       - app_network
     command: npm run dev -- --host
-    restart: unless-stopped
-
-  dsh:
-    # Замените на реальный образ DeepSeek Harness, если он отличается
-    build:
-      context: ./dsh
-      dockerfile: Dockerfile
-    volumes:
-      - ./backend:/workspace/backend
-      - ./frontend:/workspace/frontend
-      - ./dsh/config:/app/config:ro
-      - ./dsh/plugins:/app/plugins:ro
-      - ./dsh/logs:/app/logs
-    networks:
-      - dsh_network # Строго изолированная сеть, нет доступа к app_network
-    # ВАЖНО: Никаких environment переменных с секретами!
-    # ВАЖНО: Никаких privileged или docker.sock!
     restart: unless-stopped
 
 networks:
